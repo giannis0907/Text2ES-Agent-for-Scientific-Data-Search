@@ -1,0 +1,32 @@
+# macOS
+.DS_Store
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.venv/
+venv/
+
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+
+# Local datasets and generated runtime state
+/data/
+/runtime/
+/datasets*/
+/text2es_search/data/
+/text2es_search/runtime/
+
+# Local databases and logs
+*.sqlite
+*.sqlite3
+*.db
+*.log
