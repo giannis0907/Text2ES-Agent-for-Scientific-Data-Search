@@ -1,4 +1,4 @@
-# 多对象架构设计prompt
+# Architecture Diagram Prompt
 
 Create a clean academic system architecture diagram in SIGMOD/VLDB style.
 

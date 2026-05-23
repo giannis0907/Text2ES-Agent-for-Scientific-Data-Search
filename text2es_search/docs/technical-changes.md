@@ -248,7 +248,7 @@
   - 新增 `POST /api/v1/text2es/agent-query`。
 - 扩展 `infrastructure/container.py`：
   - 将 `RecordService` 和 `AttachmentService` 注入 `Text2ESAgentService`，作为只读工具依赖。
-- 更新 `README.md`、`docs/user_manual.md`、`docs/architecture.md`。
+- 更新 `README.md`、`docs/user-manual.md`、`docs/architecture.md`。
 - 扩展 `tests/test_text2es_agent_service.py`，覆盖执行、工具引用和空结果反思。
 
 影响：
@@ -341,7 +341,7 @@
 - 扩展 `infrastructure/container.py`：
   - 创建 SQLite-backed `ConversationRepository`。
   - 注入 `ConversationalText2ESAgentService`。
-- 更新 `README.md`、`docs/user_manual.md` 和 `docs/architecture.md`，补充接口、流程、持久化表和当前边界。
+- 更新 `README.md`、`docs/user-manual.md` 和 `docs/architecture.md`，补充接口、流程、持久化表和当前边界。
 
 影响：
 - 新增多轮会话接口，不移除旧 `/text2es/plan`、`/text2es/query`、`/text2es/agent-query`。
@@ -672,4 +672,4 @@
 - 全量测试通过：`python3 -m pytest -q`，结果为 `6 passed`。
 
 后续：
-- 将 Text2ES 详细使用说明同步到 `docs/user_manual.md`。
+- 将 Text2ES 详细使用说明同步到 `docs/user-manual.md`。

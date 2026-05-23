@@ -1,4 +1,3 @@
-```markdown
 # Text2ES Agent 项目框架介绍
 
 ## 1. 整体定位
@@ -1297,4 +1296,3 @@ compact/debug 双响应模式
 ```
 
 整体上，它是一个面向科学数据平台的、模板字段感知的、安全受控 Text2ES Agent。
-```

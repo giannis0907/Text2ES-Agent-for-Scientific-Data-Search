@@ -1,10 +1,4 @@
-下面是将你这个 **SIGMOD/VLDB 风格图的 prompt** 完整转化成一份**可直接用于开发的半形式化数据结构说明文档（Data Model Specification）**。
-
-风格是：**介于论文定义 + 工程文档之间**，既能写 paper，也能指导实现。
-
----
-
-# **📄 Template-Driven Scientific Data Platform**
+# Template-Driven Scientific Data Platform
 
 ## **Formal Data Model Specification (Development Reference)**
 
@@ -597,5 +591,4 @@ This model defines a **semi-structured, template-driven scientific data system**
 - Strong linkage to user / project / subject / template / category
 
 ---
-
 

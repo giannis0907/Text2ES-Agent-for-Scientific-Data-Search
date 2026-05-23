@@ -1,10 +1,10 @@
 核心数据在：
 
-- [data/export_18withFiles](/Users/giannis/Text2ES/data/export_18withFiles)
-- [data/media](/Users/giannis/Text2ES/data/media)
-- 可选本地数据副本：[datasets(small)/export_18withFiles](/Users/giannis/Text2ES/datasets(small)/export_18withFiles)
-- 数据模型说明：[DataModelSpecification.md](/Users/giannis/Text2ES/text2es_search/docs/DataModelSpecification.md:15)
-- 检索系统说明：[README.md](/Users/giannis/Text2ES/text2es_search/docs/README.md:3)
+- `data/export_18withFiles`
+- `data/media`
+- 可选本地数据副本：`datasets(small)/export_18withFiles`
+- 数据模型说明：[data-model-specification.md](data-model-specification.md)
+- 检索系统说明：[README.md](README.md)
 
 **整体规模**
 

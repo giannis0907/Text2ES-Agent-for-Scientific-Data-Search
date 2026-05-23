@@ -37,7 +37,7 @@
 仓库提供最小运行依赖清单 `requirements.txt`。在实际启动服务的 Python 环境中安装依赖：
 
 ```bash
-cd /Users/giannis/Text2ES/text2es_search
+cd text2es_search
 conda activate ObjectSearch
 python -m pip install -r requirements.txt
 ```
@@ -83,7 +83,7 @@ data/media
 #### 方式 A：`localfs` + `in-memory`（最小本地调试，无需外部服务）
 
 ```bash
-cd /Users/giannis/Text2ES/text2es_search
+cd text2es_search
 export USE_IN_MEMORY_INDEX=true
 export OBJECT_STORAGE_BACKEND=localfs
 python .
@@ -92,7 +92,7 @@ python .
 #### 方式 B：`localfs` + Elasticsearch
 
 ```bash
-cd /Users/giannis/Text2ES/text2es_search
+cd text2es_search
 export OBJECT_STORAGE_BACKEND=localfs
 export ES_URL=http://127.0.0.1:9200
 python .
@@ -102,24 +102,24 @@ python .
 
 使用这组配置前，必须先确认 RustFS 和 Elasticsearch 已启动，否则 `python .` 会在应用初始化阶段直接失败，并报 `Connection refused` 或 `Failed to validate RustFS bucket`。
 
-推荐直接使用仓库内的 [docker-compose.yml](/Users/giannis/Text2ES/text2es_search/docker-compose.yml)：
+推荐直接使用仓库内的 [docker-compose.yml](../docker-compose.yml)：
 
 ```bash
-cd /Users/giannis/Text2ES/text2es_search
+cd text2es_search
 docker compose up -d
 ```
 
 停止服务：
 
 ```bash
-cd /Users/giannis/Text2ES/text2es_search
+cd text2es_search
 docker compose down
 ```
 
 查看日志：
 
 ```bash
-cd /Users/giannis/Text2ES/text2es_search
+cd text2es_search
 docker compose logs -f elasticsearch
 docker compose logs -f rustfs
 ```
@@ -134,7 +134,7 @@ nc -vz 127.0.0.1 9200
 两个端口都连通后再启动 API：
 
 ```bash
-cd /Users/giannis/Text2ES/text2es_search
+cd text2es_search
 conda activate ObjectSearch
 export OBJECT_STORAGE_BACKEND=rustfs
 export RUSTFS_ENDPOINT_URL=http://127.0.0.1:9000
@@ -288,8 +288,8 @@ curl -X POST http://127.0.0.1:8001/api/v1/import \
 curl -X POST http://127.0.0.1:8001/api/v1/import \
   -H 'Content-Type: application/json' \
   -d '{
-    "export_root": "/Users/giannis/Text2ES/data/export_18withFiles",
-    "datasets_dir": "/Users/giannis/Text2ES/data/export_18withFiles/datasets",
+    "export_root": "../data/export_18withFiles",
+    "datasets_dir": "../data/export_18withFiles/datasets",
     "recreate_index": true
   }'
 ```
@@ -388,7 +388,7 @@ export TEXT2ES_ALLOWED_ES_INDICES=multi_object_records,other_records
 最小启动示例：
 
 ```bash
-cd /Users/giannis/Text2ES/text2es_search
+cd text2es_search
 conda activate ObjectSearch
 docker compose up -d
 export OBJECT_STORAGE_BACKEND=rustfs
@@ -703,7 +703,7 @@ curl -X DELETE http://127.0.0.1:8001/api/v1/attachments/<file_id>/content
 当前仓库包含 `pytest` 单元测试，覆盖附件操作、模板字段索引、字段检索和 Text2ES Agent 受控执行链路：
 
 ```bash
-cd /Users/giannis/Text2ES/text2es_search
+cd text2es_search
 python3 -m pytest -q
 ```
 
@@ -733,10 +733,15 @@ Text2ES/
 
 ## 相关文档
 
-- `docs/architecture.md`：代码架构文档
-- `docs/user_manual.md`：使用手册
-- `docs/technical_changes.md`：技术改动记录
-- `DataModelSpecification.md`：数据模型规格说明
+| 文档 | 说明 |
+| --- | --- |
+| [architecture.md](architecture.md) | 代码架构与分层设计 |
+| [user-manual.md](user-manual.md) | API 使用手册与运行配置 |
+| [agent-capabilities.md](agent-capabilities.md) | Text2ES Agent 能力、流程和扩展说明 |
+| [data-model-specification.md](data-model-specification.md) | 模板驱动科学数据模型规格 |
+| [dataset-notes.md](dataset-notes.md) | 本地样例数据规模、字段与业务领域说明 |
+| [technical-changes.md](technical-changes.md) | 技术改动记录 |
+| [architecture-diagram-prompt.md](architecture-diagram-prompt.md) | 架构图绘制 prompt |
 
 ## 已知边界
 
