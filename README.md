@@ -1,4 +1,4 @@
-# Text2ES / Text2ES Search
+# Text2ES Agent for Scientific Data Search
 
 `text2es_search/` contains the application code, tests, and documentation. Local datasets and generated runtime state are intentionally kept outside the Python package so the repository can be pushed to GitHub without large data files.
 
