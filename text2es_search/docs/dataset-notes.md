@@ -4,7 +4,7 @@
 - `data/media`
 - 可选本地数据副本：`datasets(small)/export_18withFiles`
 - 数据模型说明：[data-model-specification.md](data-model-specification.md)
-- 检索系统说明：[README.md](README.md)
+- 检索系统说明：[overview.md](overview.md)
 
 **整体规模**
 

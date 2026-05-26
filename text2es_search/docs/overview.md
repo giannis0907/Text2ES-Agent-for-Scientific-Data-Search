@@ -445,6 +445,17 @@ curl -X POST http://127.0.0.1:8001/api/v1/text2es/agent-query \
     "candidate_count": 2
   }'
 ```
+```bash
+curl -X POST http://127.0.0.1:8001/api/v1/text2es/agent-query \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "question": "查找水稳定性数据，并返回第一条记录的附件下载链接",
+    "indices": ["multi_object_records"],
+    "max_reflection_rounds": 1,
+    "candidate_count": 2
+    "response_mode": "debug"
+  }'
+```
 
 ```bash
 curl -X POST http://127.0.0.1:8001/api/v1/text2es/agent-query \
@@ -736,6 +747,7 @@ Text2ES/
 | 文档 | 说明 |
 | --- | --- |
 | [architecture.md](architecture.md) | 代码架构与分层设计 |
+| [overview.md](overview.md) | API 与部署总览 |
 | [user-manual.md](user-manual.md) | API 使用手册与运行配置 |
 | [agent-capabilities.md](agent-capabilities.md) | Text2ES Agent 能力、流程和扩展说明 |
 | [data-model-specification.md](data-model-specification.md) | 模板驱动科学数据模型规格 |
