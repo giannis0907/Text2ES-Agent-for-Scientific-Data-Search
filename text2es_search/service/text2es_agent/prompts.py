@@ -34,12 +34,25 @@ def _messages(
         f"Keep every DSL size <= {dsl_max_size}. "
         "Use postprocess_python only when multiple query results must be joined or transformed. "
         "Use tool_calls only for supported read-only service actions after DSL execution. "
+        "operation_plan.tools is different from tool_calls: it is a workflow work-unit list. "
+        "It may include deterministic stages such as template_field_index, record_search, "
+        "attachment_selection, download_confirmation, or aggregation even when those names are "
+        "not callable service tools. "
         "Tool args may be literal strings or refs like $results.records.hits[0].source.attachment_ids[0]. "
         "The schema_context.mappings section contains physical Elasticsearch fields. "
         "The schema_context.template_index section contains business template fields for planning context; "
         "do not reference template field names as DSL fields unless they also appear in Elasticsearch mappings. "
         "For business fields such as 样品名称 or 水稳定性, put them in operation_plan.field_filters "
         "or constraints with type=template_field. "
+        "When the user provides one exact record_id / dataset_id and only asks for that record, "
+        "declare a record_id constraint. The deterministic planner will call get_record directly "
+        "without Elasticsearch text search. "
+        "Use context.operation_context_retrieval as project-specific routing context. It contains "
+        "embedding-retrieved operation, tool, and successful-experience references. Decide the "
+        "operation, required work units, and workflow yourself from the current question and context. "
+        "When a retrieved operation context matches the question, copy its recommended_tools "
+        "and recommended_workflow. Always fill operation_plan.workflow, and do not leave "
+        "operation_plan.tools empty when the chosen operation needs work units. "
         "For attachments, plan record search first, then attachment selection. "
         "For downloads, set operation_plan.need_confirmation=true; download links must not be built "
         "until the user confirms. "
@@ -58,10 +71,12 @@ def _messages(
             "Reply in JSON.",
             "The response must be one JSON object matching output_schema.",
             "Always include operation_plan. It is the primary middle plan: natural language -> data operation plan -> safe tools/DSL -> explainable answer.",
-            "Use operation_plan.workflow to list only the needed stages from SCOPE_RESOLUTION, INTENT_CLASSIFICATION, SCHEMA_RESOLUTION, QUERY_PLANNING, RECORD_SEARCH, RESULT_REVIEW, ATTACHMENT_SELECTION, DOWNLOAD_CONFIRMATION, DOWNLOAD_EXECUTION, ANSWER_SUMMARY.",
+            "Use operation_plan.workflow to list only the needed stages from SCOPE_RESOLUTION, INTENT_CLASSIFICATION, SCHEMA_RESOLUTION, TEMPLATE_FIELD_LOOKUP, QUERY_PLANNING, RECORD_SEARCH, DIRECT_RECORD_LOOKUP, RESULT_REVIEW, ATTACHMENT_SELECTION, DOWNLOAD_CONFIRMATION, DOWNLOAD_EXECUTION, AGGREGATION, ANSWER_SUMMARY.",
             "Use subtasks to expose task decomposition when the query needs search, tool use, aggregation, or summarization steps.",
             "Prefer constraints for user goals such as text terms, file extensions, record ids, template ids, record details, or download links; the service will compile constraints after your response.",
             "When operation_plan.operation is download, do not assume download is allowed; expose candidate selection and need_confirmation.",
+            "Use context.operation_context_retrieval.selected_contexts as routing references. They are not execution evidence. Select operation_plan.operation, operation_plan.tools, and operation_plan.workflow yourself.",
+            "For the selected operation, copy recommended_tools and recommended_workflow from the most relevant retrieved operation context into operation_plan.tools and operation_plan.workflow. operation_plan.tools contains workflow work units, not only callable service tools. Keep template_field_index, record_search, attachment_selection, download_confirmation, aggregation, and required workflow stages when applicable.",
             "Follow planning_strategy, but never violate the schema, index whitelist, or DSL safety rules.",
             "Do not include any text outside the JSON object.",
         ],
@@ -70,6 +85,13 @@ def _messages(
         user["reflection_context"] = reflection_context
         user["instructions"].append(
             "When reflection_context is present, produce a revised safe plan that addresses it."
+        )
+    skill_memory = context.get("skill_memory")
+    if isinstance(skill_memory, dict) and skill_memory.get("skills"):
+        user["instructions"].append(
+            "When context.skill_memory.skills is present, use the retrieved successful traces as "
+            "planning references. Adapt placeholders and values to the current question. Do not copy "
+            "old record ids, file ids, or values, and do not treat skill memory as execution evidence."
         )
     return [
         {"role": "system", "content": system},
@@ -113,4 +135,3 @@ def _summary_messages(
 
 
 __all__ = ['_messages', '_summary_messages']
-

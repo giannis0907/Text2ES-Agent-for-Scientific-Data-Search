@@ -58,6 +58,7 @@ class Text2ESExecutionMixin:
             alias = str(tool_call.get("alias") or "").strip()
             name = str(tool_call.get("name") or "").strip()
             raw_args = tool_call.get("args") or {}
+            args = raw_args
             try:
                 args = _resolve_refs(raw_args, ref_context)
                 result = self._execute_tool(name, args)
@@ -73,7 +74,9 @@ class Text2ESExecutionMixin:
                 trace_status = "error"
             execution_trace.append(
                 {
-                    "stage": "execute_tool",
+                    "stage": "direct_record_lookup"
+                    if name == "get_record" and _is_literal_record_lookup(args)
+                    else "execute_tool",
                     "alias": alias,
                     "name": name,
                     "status": trace_status,
@@ -242,3 +245,8 @@ class Text2ESExecutionMixin:
             "args": {"file_ids": checked_ids},
             "result": result,
         }
+
+
+def _is_literal_record_lookup(args: dict[str, Any]) -> bool:
+    dataset_id = args.get("dataset_id") or args.get("record_id")
+    return isinstance(dataset_id, str) and bool(dataset_id.strip()) and not dataset_id.startswith("$")

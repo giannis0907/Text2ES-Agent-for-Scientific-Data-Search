@@ -44,7 +44,19 @@ python -m pip install -r requirements.txt
 USE_IN_MEMORY_INDEX=true OBJECT_STORAGE_BACKEND=localfs python .
 ```
 
-More detailed API and deployment notes are in `text2es_search/docs/README.md`.
+## Traceable Evaluation
+
+The project also includes a traceable curriculum-evaluation sidecar for Text2ES Agent experiments. It can generate oracle-checked tasks, run `agent_query` in debug mode, score runs, classify failures, build skill memory, plan curriculum rounds, and export learning-curve metrics.
+
+```bash
+cd text2es_search
+PYTHONPATH=. python -m evaluation.cli --experiment-id exp_demo generate-tasks --limit 50
+PYTHONPATH=. python -m evaluation.cli --experiment-id exp_demo export-metrics
+```
+
+See `text2es_search/docs/evaluation-framework.md` for the framework design and trace semantics, and `text2es_search/docs/evaluation-experiment-manual.md` for a step-by-step experiment workflow.
+
+More detailed API and deployment notes are in `text2es_search/docs/overview.md`.
 
 ## License
 

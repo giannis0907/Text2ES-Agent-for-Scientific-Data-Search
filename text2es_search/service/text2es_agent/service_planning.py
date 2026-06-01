@@ -5,6 +5,10 @@ from __future__ import annotations
 from typing import Any
 
 from service.text2es_agent.constants import _PLAN_SCHEMA
+from service.text2es_agent.operation_context import (
+    context_with_operation_retrieval,
+    retrieve_operation_context,
+)
 from service.text2es_agent.planner import (
     _compile_plan_with_deterministic_planner,
     _planning_strategy,
@@ -55,6 +59,11 @@ class Text2ESPlanningMixin:
         candidate_count: int,
     ) -> tuple[dict[str, Any], list[str], list[dict[str, Any]]]:
         """Generate, compile, validate, and score candidate plans."""
+        operation_context_retrieval = retrieve_operation_context(
+            question=question,
+            context=context,
+        )
+        planner_context = context_with_operation_retrieval(context, operation_context_retrieval)
         candidates: list[dict[str, Any]] = []
         for index in range(candidate_count):
             strategy = _planning_strategy(index)
@@ -62,7 +71,7 @@ class Text2ESPlanningMixin:
                 question=question,
                 size=size,
                 offset=offset,
-                context=context,
+                context=planner_context,
                 schema_context=schema_context,
                 reflection_context=reflection_context,
                 planning_strategy=strategy,
@@ -85,9 +94,11 @@ class Text2ESPlanningMixin:
                     "score": _score_plan_candidate(compiled_plan, validation_errors, self.dsl_max_size),
                     "validation_errors": validation_errors,
                     "raw_llm_plan": plan,
+                    "operation_context_retrieval": operation_context_retrieval,
                     "planner_output": planner_output,
                     "llm_plan": compiled_plan,
                 }
             )
         selected = max(candidates, key=lambda item: item["score"])
+        selected["selected"] = True
         return selected["llm_plan"], selected["validation_errors"], candidates

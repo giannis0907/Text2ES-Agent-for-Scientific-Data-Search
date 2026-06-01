@@ -19,7 +19,9 @@ class Text2ESValidationMixin:
         errors.extend(_validate_operation_plan(plan.get("operation_plan")))
         queries = plan.get("queries")
         if not isinstance(queries, list) or not queries:
-            errors.append("queries must be a non-empty list")
+            if not _has_direct_record_lookup(plan):
+                errors.append("queries must be a non-empty list")
+            errors.extend(self._validate_tool_calls(plan.get("tool_calls") or []))
             return errors
 
         seen_aliases: set[str] = set()
@@ -69,3 +71,16 @@ class Text2ESValidationMixin:
             if not isinstance(args, dict):
                 errors.append(f"tool `{alias or index}` args must be an object")
         return errors
+
+
+def _has_direct_record_lookup(plan: dict[str, Any]) -> bool:
+    """Return whether the plan uses the deterministic primary-key read path."""
+    tool_calls = plan.get("tool_calls")
+    if not isinstance(tool_calls, list) or len(tool_calls) != 1:
+        return False
+    tool_call = tool_calls[0]
+    if not isinstance(tool_call, dict) or tool_call.get("name") != "get_record":
+        return False
+    args = tool_call.get("args")
+    dataset_id = args.get("dataset_id") if isinstance(args, dict) else None
+    return isinstance(dataset_id, str) and bool(dataset_id.strip()) and not dataset_id.startswith("$")

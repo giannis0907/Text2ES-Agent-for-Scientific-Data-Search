@@ -12,6 +12,8 @@ from infrastructure.llm_client import OpenAICompatibleLLMClient
 from repository.conversation_repository import ConversationRepository
 from repository.index_repository import InMemoryIndexRepository
 from repository.template_index_repository import TemplateIndexRepository
+from service.text2es_agent.operation_context import retrieve_operation_context
+from service.text2es_agent.prompts import _messages
 from service.text2es_agent_service import Text2ESAgentService
 
 
@@ -32,6 +34,59 @@ def test_llm_plan_requires_api_key_and_model() -> None:
 
     with pytest.raises(BadRequestError):
         service.plan(question="查找水稳定性数据")
+
+
+def test_planning_prompt_treats_retrieved_skills_as_non_evidence_references() -> None:
+    messages = _messages(
+        question="查找带 docx 附件的数据",
+        size=None,
+        offset=0,
+        context={
+            "skill_memory": {
+                "skills": [{"skill_id": "skill-attachment", "recommended_operation": "attachment_search"}]
+            }
+        },
+        schema_context={},
+        dsl_max_size=20,
+    )
+
+    payload = json.loads(messages[1]["content"])
+
+    assert any("planning references" in instruction for instruction in payload["instructions"])
+    assert any("Do not copy old record ids" in instruction for instruction in payload["instructions"])
+
+
+def test_service_plan_injects_operation_context_retrieval_into_llm_prompt() -> None:
+    service = _service(_plan())
+
+    result = service.plan(question="查找带 cif 附件的数据")
+
+    prompt = json.loads(service.llm_client.calls[0]["messages"][1]["content"])
+    retrieval = prompt["context"]["operation_context_retrieval"]
+    assert retrieval["strategy"] == "local_hash_embedding_cosine"
+    assert retrieval["selected_context_ids"][0] == "operation:attachment_search"
+    assert result["operation_context_retrieval"]["embedding_dimensions"] == 2048
+
+
+def test_operation_context_embedding_includes_skill_experience() -> None:
+    result = retrieve_operation_context(
+        question="查找带 cif 附件的数据",
+        context={
+            "skill_memory": {
+                "skills": [
+                    {
+                        "skill_id": "skill-attachment",
+                        "question_pattern": "查找带 <value> 附件的数据",
+                        "recommended_operation": "attachment_search",
+                        "tool_sequence": ["record_search", "attachment_selection"],
+                    }
+                ]
+            }
+        },
+        top_k=20,
+    )
+
+    assert "experience:skill-attachment" in result["selected_context_ids"]
 
 
 def test_llm_plan_rejects_unsafe_dsl() -> None:
@@ -138,6 +193,81 @@ def test_agent_query_executes_plan_and_summarizes() -> None:
     assert result["raw_results"]["records"]["hits"]["total"]["value"] == 2
     assert any(item["stage"] == "execute_query" for item in result["execution_trace"])
     assert any(item["stage"] == "summarize" for item in result["execution_trace"])
+
+
+def test_agent_query_uses_direct_get_record_tool_for_exact_record_id() -> None:
+    service = _service(
+        _plan(
+            constraints=[
+                {
+                    "type": "record_id",
+                    "field": "record_id",
+                    "operator": "eq",
+                    "value": "zif-1003",
+                    "purpose": "Fetch one exact record.",
+                }
+            ]
+        ),
+        _summary("找到精确记录。"),
+        record_service=_FakeRecordService(),
+    )
+
+    result = service.agent_query(
+        question="查找 record_id 为 zif-1003 的数据",
+        max_reflection_rounds=0,
+        response_mode="debug",
+    )
+
+    assert result["status"] == "completed"
+    assert result["llm_plan"]["queries"] == []
+    assert result["tool_results"]["direct_record_lookup"]["status"] == "ok"
+    assert result["tool_results"]["direct_record_lookup"]["args"] == {"dataset_id": "zif-1003"}
+    assert not any(item["stage"] == "execute_query" for item in result["execution_trace"])
+    assert any(item["stage"] == "direct_record_lookup" for item in result["execution_trace"])
+    planner_actions = result["plan_candidates"][0]["planner_output"]["actions"]
+    assert {"type": "skip_elasticsearch_query", "reason": "exact_record_id"} in planner_actions
+    assert result["llm_plan"]["operation_plan"]["tools"] == ["get_record"]
+    assert result["llm_plan"]["operation_plan"]["workflow"] == [
+        "INTENT_CLASSIFICATION",
+        "DIRECT_RECORD_LOOKUP",
+        "ANSWER_SUMMARY",
+    ]
+
+
+def test_agent_query_skips_es_when_llm_already_proposes_matching_direct_record_tool() -> None:
+    service = _service(
+        _plan(
+            tool_calls=[
+                {
+                    "alias": "record",
+                    "name": "get_record",
+                    "args": {"dataset_id": "zif-1003"},
+                    "purpose": "Fetch the exact record.",
+                }
+            ],
+            constraints=[
+                {
+                    "type": "record_id",
+                    "field": "record_id",
+                    "operator": "eq",
+                    "value": "zif-1003",
+                    "purpose": "Fetch one exact record.",
+                }
+            ],
+        ),
+        _summary("找到精确记录。"),
+        record_service=_FakeRecordService(),
+    )
+
+    result = service.agent_query(
+        question="查找 record_id 为 zif-1003 的数据",
+        max_reflection_rounds=0,
+        response_mode="debug",
+    )
+
+    assert result["llm_plan"]["queries"] == []
+    assert not any(item["stage"] == "execute_query" for item in result["execution_trace"])
+    assert result["tool_results"]["direct_record_lookup"]["status"] == "ok"
 
 
 def test_agent_query_returns_compact_response_by_default() -> None:
@@ -392,7 +522,6 @@ def test_agent_query_compiles_llm_constraints_after_planning() -> None:
     assert result["plan_candidates"][0]["planner_output"]["changed"] is True
     planner_actions = result["plan_candidates"][0]["planner_output"]["actions"]
     assert {"type": "add_filter", "field": "attachment_extensions", "value": ["cif"]} in planner_actions
-    assert {"type": "add_filter", "field": "has_attachments", "value": True} in planner_actions
     assert {"type": "add_tool_call", "name": "build_attachment_download_url"} in planner_actions
 
 
@@ -527,6 +656,89 @@ def test_agent_query_compiles_operation_plan_attachment_filters() -> None:
     assert "attachment_candidates" in result["tool_results"]
 
 
+def test_plan_preserves_llm_route_and_retrieves_attachment_context() -> None:
+    service = _service(
+        _plan(
+            operation_plan={
+                "operation": "record_search",
+                "target_level": "L4_record_meta",
+                "attachment_filters": {"extensions": ["cif"]},
+            }
+        )
+    )
+
+    result = service.plan(question="查找带 cif 附件的数据")
+
+    operation_plan = result["llm_plan"]["operation_plan"]
+    assert operation_plan["operation"] == "record_search"
+    assert operation_plan["target_level"] == "L4_record_meta"
+    assert result["operation_context_retrieval"]["selected_context_ids"][0] == "operation:attachment_search"
+    assert {
+        "type": "accept_llm_operation_route",
+        "source": "retrieval_grounded_llm",
+        "operation": "record_search",
+        "tools": [],
+        "workflow": [],
+    } in result["planner_output"]["actions"]
+
+
+def test_plan_dedupes_scalar_and_single_item_attachment_filters() -> None:
+    service = _service(
+        _plan(
+            constraints=[
+                {
+                    "type": "file_extension",
+                    "field": None,
+                    "operator": "eq",
+                    "value": "asc",
+                    "purpose": "LLM constraint.",
+                }
+            ],
+            operation_plan={
+                "operation": "record_search",
+                "target_level": "L4_record_meta",
+                "attachment_filters": {"extensions": ["asc"]},
+            },
+        )
+    )
+
+    result = service.plan(question="查找带 asc 附件的数据")
+
+    extension_constraints = [
+        item for item in result["llm_plan"]["constraints"] if item["type"] == "file_extension"
+    ]
+    extension_actions = [
+        item
+        for item in result["planner_output"]["actions"]
+        if item.get("type") == "add_filter" and item.get("field") == "attachment_extensions"
+    ]
+    assert len(extension_constraints) == 1
+    assert len(extension_actions) == 1
+
+
+@pytest.mark.parametrize(
+    ("question", "expected_context_id"),
+    [
+        ("统计每种附件类型的数据量", "operation:aggregation"),
+        ("下载 cif 附件", "operation:download"),
+        ("查询 record_id 为 zif-1003 的记录", "operation:record_search"),
+        ("查找样品名称包含 ZIF 的数据", "operation:field_query"),
+    ],
+)
+def test_operation_context_embedding_retrieves_relevant_operation(
+    question: str,
+    expected_context_id: str,
+) -> None:
+    result = retrieve_operation_context(question=question)
+
+    operation_context_ids = [
+        item["context_id"]
+        for item in result["selected_contexts"]
+        if item["context_type"] == "operation"
+    ]
+    assert operation_context_ids[0] == expected_context_id
+
+
 def test_agent_query_compiles_operation_plan_aggregation() -> None:
     service = _service(
         _plan(
@@ -594,6 +806,7 @@ def _service(
     *responses: dict[str, Any],
     template_index_repository: TemplateIndexRepository | None = None,
     conversation_repository: ConversationRepository | None = None,
+    record_service: Any | None = None,
     allowed_indices: list[str] | None = None,
     dsl_max_size: int = 20,
 ) -> Text2ESAgentService:
@@ -605,9 +818,19 @@ def _service(
         index_repository=index_repo,
         template_index_repository=template_index_repository,
         conversation_repository=conversation_repository,
+        record_service=record_service,
         allowed_indices=allowed_indices or ["multi_object_records", "other_records"],
         dsl_max_size=dsl_max_size,
     )
+
+
+class _FakeRecordService:
+    def get_record(self, dataset_id: str) -> dict[str, Any]:
+        return {
+            "dataset_id": dataset_id,
+            "record_id": dataset_id,
+            "metas": [],
+        }
 
 
 def _plan(

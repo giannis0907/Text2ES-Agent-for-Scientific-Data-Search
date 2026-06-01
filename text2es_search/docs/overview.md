@@ -17,6 +17,7 @@
 - 构建检索索引文档（模板标题、meta 文本、content 文本、附件摘要）。
 - 构建附件扩展名、附件文件名、方法、来源、贡献者、审核人等过滤字段。
 - 提供基于 OpenAI-compatible API 的 Text2ES Agent 查询入口：自然语言 → 数据操作计划 → 确定性安全编译 → Elasticsearch DSL / 只读工具 → 执行观察与受控修复 → LLM summarize → final answer。
+- 提供可追踪的 Text2ES Curriculum Evaluation 外层实验框架：自动生成 oracle-checked 任务、运行 debug agent、规则评分、失败归因、技能记忆、课程采样和学习曲线统计。详见 [evaluation-framework.md](evaluation-framework.md) 和 [evaluation-experiment-manual.md](evaluation-experiment-manual.md)。
 - 支持对象存储后端：`localfs` 和 `rustfs`。
 - 支持索引后端：`Elasticsearch` 和 `in-memory`（调试场景）。
 - 导入过程提供进度与最终统计（`/import/progress`、`/import/stats`）。

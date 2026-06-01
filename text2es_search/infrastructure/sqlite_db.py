@@ -117,6 +117,89 @@ class SqliteDB:
                     );
                     CREATE INDEX IF NOT EXISTS idx_text2es_conversation_updated_at
                         ON text2es_conversation_sessions(updated_at);
+
+                    CREATE TABLE IF NOT EXISTS task_bank (
+                        task_id TEXT PRIMARY KEY,
+                        experiment_id TEXT NOT NULL,
+                        question TEXT NOT NULL,
+                        expected_operation TEXT NOT NULL,
+                        expected_constraints_json TEXT NOT NULL,
+                        expected_result_json TEXT NOT NULL,
+                        oracle_json TEXT NOT NULL,
+                        tags_json TEXT NOT NULL,
+                        difficulty INTEGER NOT NULL,
+                        status TEXT NOT NULL,
+                        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_task_bank_experiment_status
+                        ON task_bank(experiment_id, status, difficulty);
+
+                    CREATE TABLE IF NOT EXISTS task_runs (
+                        run_id TEXT PRIMARY KEY,
+                        experiment_id TEXT NOT NULL,
+                        round_id TEXT,
+                        task_id TEXT NOT NULL,
+                        agent_version TEXT,
+                        debug_response_json TEXT NOT NULL,
+                        score REAL,
+                        pass INTEGER,
+                        score_breakdown_json TEXT,
+                        failure_types_json TEXT,
+                        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_task_runs_experiment_round
+                        ON task_runs(experiment_id, round_id, created_at);
+                    CREATE INDEX IF NOT EXISTS idx_task_runs_task
+                        ON task_runs(task_id, created_at);
+
+                    CREATE TABLE IF NOT EXISTS skill_library (
+                        skill_id TEXT PRIMARY KEY,
+                        experiment_id TEXT NOT NULL,
+                        skill_name TEXT NOT NULL,
+                        question_pattern TEXT NOT NULL,
+                        operation TEXT NOT NULL,
+                        constraints_pattern_json TEXT NOT NULL,
+                        successful_trace_json TEXT NOT NULL,
+                        example_task_ids_json TEXT NOT NULL,
+                        tags_json TEXT NOT NULL,
+                        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_skill_library_experiment
+                        ON skill_library(experiment_id, operation, skill_name);
+
+                    CREATE TABLE IF NOT EXISTS curriculum_rounds (
+                        round_id TEXT PRIMARY KEY,
+                        experiment_id TEXT NOT NULL,
+                        round_index INTEGER NOT NULL,
+                        strategy_json TEXT NOT NULL,
+                        task_ids_json TEXT NOT NULL,
+                        metrics_json TEXT NOT NULL,
+                        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_curriculum_rounds_experiment
+                        ON curriculum_rounds(experiment_id, round_index);
+
+                    CREATE TABLE IF NOT EXISTS trace_events (
+                        event_id TEXT PRIMARY KEY,
+                        experiment_id TEXT NOT NULL,
+                        round_id TEXT,
+                        task_id TEXT,
+                        run_id TEXT,
+                        agent_trace_id TEXT,
+                        stage TEXT NOT NULL,
+                        status TEXT NOT NULL,
+                        input_json TEXT NOT NULL,
+                        output_json TEXT NOT NULL,
+                        reason_json TEXT NOT NULL,
+                        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_trace_events_experiment
+                        ON trace_events(experiment_id, created_at);
+                    CREATE INDEX IF NOT EXISTS idx_trace_events_run
+                        ON trace_events(run_id, created_at);
                     """
                 )
                 conn.commit()

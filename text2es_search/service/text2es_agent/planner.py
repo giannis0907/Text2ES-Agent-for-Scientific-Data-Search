@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 from typing import Any
 
 from repository.template_index_repository import TemplateIndexRepository
@@ -18,6 +19,11 @@ from service.text2es_agent.constants import (
 from service.text2es_agent.dsl import _apply_constraint_to_query, _default_query_size
 from service.text2es_agent.utils import _as_list, _dedupe_strings
 
+_RECORD_ID_QUERY_PATTERN = re.compile(
+    r"(?<![A-Za-z0-9_])(?:record_id|dataset_id)(?![A-Za-z0-9_])"
+    r"\s*(?:为|是|=|:|：)?\s*([A-Za-z0-9][A-Za-z0-9_-]*)",
+    re.IGNORECASE,
+)
 
 def _compile_plan_with_deterministic_planner(
     plan: dict[str, Any],
@@ -32,8 +38,9 @@ def _compile_plan_with_deterministic_planner(
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Normalize the LLM plan and deterministically compile safe queries."""
     compiled = copy.deepcopy(plan)
+    raw_operation_plan = compiled.get("operation_plan")
     operation_plan = _normalized_operation_plan(
-        compiled.get("operation_plan"),
+        raw_operation_plan,
         fallback_plan=compiled,
         question=question,
         template_repository=template_repository,
@@ -47,13 +54,57 @@ def _compile_plan_with_deterministic_planner(
             *operation_constraints,
         ]
     )
+    question_record_id = _record_id_from_question(question)
+    if question_record_id and not any(item.get("type") == "record_id" for item in constraints):
+        constraints.insert(
+            0,
+            _constraint(
+                "record_id",
+                value=question_record_id,
+                purpose="Compiled from explicit record_id in user question.",
+            ),
+    )
     compiled["constraints"] = constraints
+    route_actions = [_llm_operation_route_action(operation_plan)]
     actions: list[dict[str, Any]] = []
+    direct_record_id = _direct_record_lookup_id(
+        operation_plan=operation_plan,
+        constraints=constraints,
+        question_record_id=question_record_id,
+        tool_calls=compiled.get("tool_calls"),
+    )
+    if direct_record_id:
+        actions.extend(route_actions)
+        operation_plan["tools"] = ["get_record"]
+        operation_plan["workflow"] = [
+            "INTENT_CLASSIFICATION",
+            "DIRECT_RECORD_LOOKUP",
+            "ANSWER_SUMMARY",
+        ]
+        actions.append(
+            {
+                "type": "apply_direct_record_lookup_policy",
+                "tools": operation_plan["tools"],
+                "workflow": operation_plan["workflow"],
+            }
+        )
+        actions.extend(_compile_direct_record_lookup(compiled, direct_record_id))
+        compiled["queries"] = []
+        return compiled, {
+            "operation_plan": operation_plan,
+            "constraints": constraints,
+            "actions": actions,
+            "changed": True,
+            "usage": (
+                "Deterministic planner recognized one exact record_id and compiled a direct "
+                "read-only get_record tool call. Elasticsearch search is skipped."
+            ),
+        }
     if not constraints and operation_plan.get("operation") != "aggregation":
         return compiled, {
             "operation_plan": operation_plan,
             "constraints": [],
-            "actions": actions,
+            "actions": route_actions,
             "changed": False,
         }
 
@@ -103,6 +154,7 @@ def _compile_plan_with_deterministic_planner(
             action = _apply_aggregation_operation_to_query(query, operation_plan)
             if action:
                 actions.append(action)
+    actions.extend(route_actions)
     return compiled, {
         "operation_plan": operation_plan,
         "constraints": constraints,
@@ -125,9 +177,8 @@ def _normalized_operation_plan(
 ) -> dict[str, Any]:
     """Create the canonical operation_plan object used by agent-query."""
     raw = raw_operation_plan if isinstance(raw_operation_plan, dict) else {}
-    operation = str(raw.get("operation") or "").strip()
-    if operation not in _OPERATION_VALUES:
-        operation = _infer_operation(fallback_plan, question)
+    raw_operation = str(raw.get("operation") or "").strip()
+    operation = raw_operation if raw_operation in _OPERATION_VALUES else "record_search"
     target_level = str(raw.get("target_level") or "").strip()
     if target_level not in _TARGET_LEVEL_VALUES:
         target_level = _target_level_for_operation(operation)
@@ -146,6 +197,7 @@ def _normalized_operation_plan(
         raw.get("download_selection") if isinstance(raw.get("download_selection"), dict) else {}
     )
     field_filters = raw.get("field_filters") if isinstance(raw.get("field_filters"), list) else []
+    workflow = raw.get("workflow") if isinstance(raw.get("workflow"), list) else []
     tools = raw.get("tools") if isinstance(raw.get("tools"), list) else []
     if not tools:
         tools = [
@@ -177,36 +229,24 @@ def _normalized_operation_plan(
         "tools": _dedupe_strings([str(item) for item in tools if str(item).strip()]),
         "need_confirmation": need_confirmation,
         "risk": risk,
-        "workflow": _workflow_for_operation(operation),
-        "explain": raw.get("explain") or _default_operation_explain(operation),
+        "workflow": _dedupe_strings([str(item) for item in workflow if str(item).strip()]),
+        "explain": (
+            raw.get("explain")
+            if raw_operation == operation and raw.get("explain")
+            else _default_operation_explain(operation)
+        ),
     }
 
 
-def _infer_operation(plan: dict[str, Any], question: str | None) -> str:
-    """Infer the operation type from explicit plan fields and user text."""
-    constraints = _normalized_constraints(plan.get("constraints") or [])
-    constraint_types = {item.get("type") for item in constraints}
-    tool_names = {
-        item.get("name")
-        for item in plan.get("tool_calls", [])
-        if isinstance(item, dict)
+def _llm_operation_route_action(operation_plan: dict[str, Any]) -> dict[str, Any]:
+    """Record the retrieval-grounded LLM route without rewriting it."""
+    return {
+        "type": "accept_llm_operation_route",
+        "source": "retrieval_grounded_llm",
+        "operation": operation_plan.get("operation"),
+        "tools": operation_plan.get("tools") or [],
+        "workflow": operation_plan.get("workflow") or [],
     }
-    text = str(question or "").casefold()
-    if "download" in constraint_types or "need_download_url" in constraint_types:
-        return "download"
-    if "build_attachment_download_url" in tool_names or any(word in text for word in ("下载", "download")):
-        return "download"
-    if "file_extension" in constraint_types or any(
-        word in text for word in ("附件", "cif", "pdf", "outcar", "sem", "图片", "图")
-    ):
-        return "attachment_search"
-    if plan.get("intent") == "aggregate" or any(word in text for word in ("统计", "多少", "最多", "aggregation")):
-        return "aggregation"
-    if "template_field" in constraint_types:
-        return "field_query"
-    if any(word in text for word in ("模板", "template")):
-        return "template_resolution"
-    return "record_search"
 
 
 def _target_level_for_operation(operation: str) -> str:
@@ -220,42 +260,6 @@ def _target_level_for_operation(operation: str) -> str:
         "download": "L5_file",
         "aggregation": "L0_corpus",
     }.get(operation, "L4_record_meta")
-
-
-def _workflow_for_operation(operation: str) -> list[str]:
-    """Return the minimal state-machine stages needed for an operation."""
-    base = ["SCOPE_RESOLUTION", "INTENT_CLASSIFICATION"]
-    if operation == "scope_resolution":
-        return [*base, "ANSWER_SUMMARY"]
-    if operation == "template_resolution":
-        return [*base, "SCHEMA_RESOLUTION", "ANSWER_SUMMARY"]
-    if operation in {"field_query", "record_search"}:
-        return [*base, "SCHEMA_RESOLUTION", "QUERY_PLANNING", "RECORD_SEARCH", "ANSWER_SUMMARY"]
-    if operation == "attachment_search":
-        return [
-            *base,
-            "SCHEMA_RESOLUTION",
-            "QUERY_PLANNING",
-            "RECORD_SEARCH",
-            "RESULT_REVIEW",
-            "ATTACHMENT_SELECTION",
-            "ANSWER_SUMMARY",
-        ]
-    if operation == "download":
-        return [
-            *base,
-            "SCHEMA_RESOLUTION",
-            "QUERY_PLANNING",
-            "RECORD_SEARCH",
-            "RESULT_REVIEW",
-            "ATTACHMENT_SELECTION",
-            "DOWNLOAD_CONFIRMATION",
-            "DOWNLOAD_EXECUTION",
-            "ANSWER_SUMMARY",
-        ]
-    if operation == "aggregation":
-        return [*base, "QUERY_PLANNING", "RECORD_SEARCH", "ANSWER_SUMMARY"]
-    return [*base, "QUERY_PLANNING", "ANSWER_SUMMARY"]
 
 
 def _default_operation_explain(operation: str) -> str:
@@ -532,13 +536,25 @@ def _dedupe_constraints(constraints: list[dict[str, Any]]) -> list[dict[str, Any
             str(constraint.get("type")),
             str(constraint.get("field")),
             str(constraint.get("operator")),
-            json.dumps(constraint.get("value"), ensure_ascii=False, sort_keys=True, default=str),
+            json.dumps(
+                _canonical_constraint_value(constraint.get("value")),
+                ensure_ascii=False,
+                sort_keys=True,
+                default=str,
+            ),
         )
         if key in seen:
             continue
         seen.add(key)
         deduped.append(constraint)
     return deduped
+
+
+def _canonical_constraint_value(value: Any) -> Any:
+    """Treat scalar values and one-item lists as the same deterministic filter."""
+    if isinstance(value, list) and len(value) == 1:
+        return value[0]
+    return value
 
 
 def _download_selection_may_be_batch(download_selection: dict[str, Any]) -> bool:
@@ -614,6 +630,82 @@ def _compile_tool_calls_from_constraints(
             existing_aliases.add("compiled_record_detail")
             actions.append({"type": "add_tool_call", "name": "get_record"})
     return actions
+
+
+def _record_id_from_question(question: str | None) -> str | None:
+    """Extract one explicit record_id / dataset_id value from the user question."""
+    matches = _dedupe_strings(_RECORD_ID_QUERY_PATTERN.findall(str(question or "")))
+    return matches[0] if len(matches) == 1 else None
+
+
+def _direct_record_lookup_id(
+    *,
+    operation_plan: dict[str, Any],
+    constraints: list[dict[str, Any]],
+    question_record_id: str | None,
+    tool_calls: Any,
+) -> str | None:
+    """Return the literal id when a record lookup can safely bypass Elasticsearch."""
+    if operation_plan.get("operation") != "record_search":
+        return None
+    record_ids = _dedupe_strings(
+        [
+            str(value)
+            for constraint in constraints
+            if constraint.get("type") == "record_id"
+            for value in _as_list(constraint.get("value"))
+            if str(value).strip()
+        ]
+    )
+    if question_record_id and question_record_id not in record_ids:
+        record_ids.append(question_record_id)
+    if len(record_ids) != 1:
+        return None
+    record_id = record_ids[0]
+    if isinstance(tool_calls, list) and tool_calls and not _is_matching_direct_record_tool_call(tool_calls, record_id):
+        return None
+    for constraint in constraints:
+        if constraint.get("type") == "record_id":
+            continue
+        if constraint.get("type") != "text" or record_id not in str(constraint.get("value") or ""):
+            return None
+    return record_id
+
+
+def _is_matching_direct_record_tool_call(tool_calls: list[Any], record_id: str) -> bool:
+    """Allow an LLM-proposed literal get_record call when it matches the exact id."""
+    if len(tool_calls) != 1 or not isinstance(tool_calls[0], dict):
+        return False
+    tool_call = tool_calls[0]
+    args = tool_call.get("args")
+    if tool_call.get("name") != "get_record" or not isinstance(args, dict):
+        return False
+    value = args.get("dataset_id") or args.get("record_id")
+    return str(value or "").strip() == record_id
+
+
+def _compile_direct_record_lookup(plan: dict[str, Any], record_id: str) -> list[dict[str, Any]]:
+    """Attach a literal get_record tool call for an exact primary-key lookup."""
+    plan["tool_calls"] = [
+        {
+            "alias": "direct_record_lookup",
+            "name": "get_record",
+            "args": {"dataset_id": record_id},
+            "purpose": "Direct read-only lookup compiled from exact record_id.",
+        }
+    ]
+    return [
+        {
+            "type": "add_tool_call",
+            "name": "get_record",
+            "mode": "direct_record_lookup",
+            "dataset_id": record_id,
+        },
+        {
+            "type": "skip_elasticsearch_query",
+            "reason": "exact_record_id",
+        },
+    ]
 
 
 def _apply_aggregation_operation_to_query(
@@ -729,5 +821,4 @@ def _selected_strategy(plan_candidates: list[dict[str, Any]], selected_plan: dic
 
 
 
-__all__ = ['_compile_plan_with_deterministic_planner', '_normalized_operation_plan', '_infer_operation', '_target_level_for_operation', '_workflow_for_operation', '_default_operation_explain', '_resolve_scope', '_template_ids_from_candidates', '_template_ids_for_category_candidates', '_query_from_constraints_or_question', '_constraints_from_operation_plan', '_constraints_from_filters', '_constraints_from_attachment_filters', '_constraint', '_candidate_identifier', '_dedupe_constraints', '_download_selection_may_be_batch', '_normalized_constraints', '_compile_tool_calls_from_constraints', '_apply_aggregation_operation_to_query', '_infer_aggregation_field_from_text', '_first_query_alias', '_planning_strategy', '_score_plan_candidate', '_selected_strategy']
-
+__all__ = ['_compile_plan_with_deterministic_planner', '_normalized_operation_plan', '_llm_operation_route_action', '_target_level_for_operation', '_default_operation_explain', '_resolve_scope', '_template_ids_from_candidates', '_template_ids_for_category_candidates', '_query_from_constraints_or_question', '_constraints_from_operation_plan', '_constraints_from_filters', '_constraints_from_attachment_filters', '_constraint', '_candidate_identifier', '_dedupe_constraints', '_download_selection_may_be_batch', '_normalized_constraints', '_compile_tool_calls_from_constraints', '_record_id_from_question', '_direct_record_lookup_id', '_is_matching_direct_record_tool_call', '_compile_direct_record_lookup', '_apply_aggregation_operation_to_query', '_infer_aggregation_field_from_text', '_first_query_alias', '_planning_strategy', '_score_plan_candidate', '_selected_strategy']

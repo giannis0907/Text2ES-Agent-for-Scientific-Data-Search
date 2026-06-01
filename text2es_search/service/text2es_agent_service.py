@@ -25,6 +25,10 @@ from service.text2es_agent.observation import (
     _refine_plan_from_observation,
     _should_reflect_on_observation,
 )
+from service.text2es_agent.operation_context import (
+    context_with_operation_retrieval,
+    retrieve_operation_context,
+)
 from service.text2es_agent.planner import (
     _compile_plan_with_deterministic_planner,
     _selected_strategy,
@@ -90,11 +94,15 @@ class Text2ESAgentService(
         """Return the generated operation/DSL plan without executing it."""
         selected_indices = self._selected_indices(indices)
         schema_context = self._schema_context(selected_indices)
+        operation_context_retrieval = retrieve_operation_context(
+            question=question,
+            context=context or {},
+        )
         llm_plan = self._generate_plan(
             question=question,
             size=size,
             offset=offset,
-            context=context or {},
+            context=context_with_operation_retrieval(context or {}, operation_context_retrieval),
             schema_context=schema_context,
         )
         compiled_plan, planner_output = _compile_plan_with_deterministic_planner(
@@ -113,6 +121,7 @@ class Text2ESAgentService(
             "schema_context": schema_context,
             "llm_plan": compiled_plan,
             "raw_llm_plan": llm_plan,
+            "operation_context_retrieval": operation_context_retrieval,
             "planner_output": planner_output,
             "validation_errors": validation_errors,
             "execution_trace": [],
@@ -184,6 +193,19 @@ class Text2ESAgentService(
             last_plan = llm_plan
             last_validation_errors = validation_errors
             last_plan_candidates = plan_candidates
+            selected_candidate = next(
+                (item for item in plan_candidates if item.get("selected")),
+                {},
+            )
+            operation_context_retrieval = selected_candidate.get("operation_context_retrieval") or {}
+            execution_trace.append(
+                {
+                    "stage": "operation_context_retrieval",
+                    "attempt": attempt,
+                    "strategy": operation_context_retrieval.get("strategy"),
+                    "selected_context_ids": operation_context_retrieval.get("selected_context_ids") or [],
+                }
+            )
             execution_trace.append(
                 {
                     "stage": "select_plan",

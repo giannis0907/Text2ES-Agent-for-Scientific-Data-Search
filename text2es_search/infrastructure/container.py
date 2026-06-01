@@ -13,6 +13,7 @@ from repository.attachment_metadata_repository import (
     AttachmentMetadataRepository,
 )
 from repository.conversation_repository import ConversationRepository
+from repository.evaluation_repository import EvaluationRepository
 from repository.import_stats_repository import ImportStatsRepository
 from repository.index_repository import (
     ElasticsearchIndexRepository,
@@ -40,6 +41,7 @@ class AppContainer:
         self.attachment_repository = AttachmentRepository(db=self.sqlite_db)
         self.stats_repository = ImportStatsRepository(db=self.sqlite_db)
         self.conversation_repository = ConversationRepository(db=self.sqlite_db)
+        self.evaluation_repository = EvaluationRepository(db=self.sqlite_db)
 
         if settings.object_storage_backend.lower() == "rustfs":
             self.object_storage = RustFSAdapter(
